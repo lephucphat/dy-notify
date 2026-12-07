@@ -1,65 +1,47 @@
-name: 抖音作品监控
+name: douyin-monitor
 
 on:
-  # 每小时检测一次 (cron 使用 UTC, 对应北京时间每小时一次)
   schedule:
-    - cron: '0 * * * *'
-  # 支持手动触发
+    - cron: '*/20 * * * *'
   workflow_dispatch:
 
 permissions:
   contents: write
 
+concurrency:
+  group: douyin-monitor
+  cancel-in-progress: false
+
 jobs:
   monitor:
     runs-on: ubuntu-latest
-    timeout-minutes: 10
-
+    timeout-minutes: 30
     steps:
-      # 1. 检出代码 (含 known_videos.json 状态文件)
-      - name: 检出代码
-        uses: actions/checkout@v4
-
-      # 2. 设置 Python
-      - name: 设置 Python
-        uses: actions/setup-python@v5
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
         with:
           python-version: '3.11'
-
-      # 3. 安装依赖
-      - name: 安装依赖
-        run: |
-          pip install httpx pyyaml
-          python -c "import httpx; print('httpx', httpx.__version__)"
-
-      # 4. 执行监控
-      - name: 执行监控检测
+      - run: pip install httpx pyyaml
+      - name: Run monitor
         env:
           DOUYIN_COOKIE: ${{ secrets.DOUYIN_COOKIE }}
-          USER_SEC_UID: ${{ secrets.USER_SEC_UID }}
-          USER_NAME: ${{ secrets.USER_NAME }}
+          USER_SEC_UIDS: ${{ secrets.USER_SEC_UIDS }}
           TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
           TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
         run: |
-          python monitor.py --ci | tee monitor_output.txt
-
-      # 5. 上传监控日志 (便于排查)
-      - name: 上传监控日志
-        if: always()
-        uses: actions/upload-artifact@v4
-        with:
-          name: monitor-log
-          path: |
-            monitor_output.txt
-            known_videos.json
-          if-no-files-found: ignore
-
-      # 6. 提交状态文件回仓库 (保持检测状态跨运行)
-      - name: 提交检测状态
+          if [ -f .baseline_done ]; then MODE=--ci; else MODE=--init; fi
+          python monitor.py $MODE > out.txt 2>&1; code=$?
+          if [ $code -eq 0 ] && [ "$MODE" = "--init" ]; then touch .baseline_done; fi
+          grep -E '^\[!\]|检测完成|基线已建立|Traceback|Error' out.txt | head -20 || true
+          rm -f out.txt
+          exit $code
+      - name: Save state
         if: always()
         run: |
           git config user.name "douyin-monitor-bot"
           git config user.email "douyin-monitor-bot@users.noreply.github.com"
           git add known_videos.json
-          git diff --cached --quiet || git commit -m "chore: 更新检测状态 $(date -u +'%Y-%m-%d %H:%M' UTC)"
+          if [ -f .baseline_done ]; then git add .baseline_done; fi
+          git diff --cached --quiet || git commit -m "chore: state"
+          git pull --rebase -q || true
           git push
