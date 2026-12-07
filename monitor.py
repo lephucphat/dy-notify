@@ -357,6 +357,10 @@ def load_config():
             "sec_uid": os.environ["USER_SEC_UID"],
         })
 
+    import re as _re
+    for _i, _u in enumerate([x for x in _re.split(r"[,\s]+", os.environ.get("USER_SEC_UIDS", "")) if x]):
+        cfg["douyin"]["users"].append({"name": "u%03d" % (_i + 1), "sec_uid": _u})
+
     # 尝试合并 config.yaml (本地运行)
     cfg_path = os.path.join(BASE_DIR, "config.yaml")
     if os.path.exists(cfg_path):
